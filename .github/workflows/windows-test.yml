@@ -1,3 +1,4 @@
+---
 name: changkong-windows-test
 on:
   workflow_dispatch:
@@ -16,6 +17,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
       - name: 环境信息
         shell: pwsh
         run: |
@@ -26,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           # 包不进 git：先在 Release v1 里传 场控系统(1).zip，工作流再从本仓库 Release 下载
-          gh release download v1 --pattern "*.zip" --dir "$env:RUNNER_TEMP"
+          gh release download v1 --repo wannengwang1688/changkong-test --pattern "*.zip" --dir "$env:RUNNER_TEMP"
           Get-ChildItem "$env:RUNNER_TEMP\*.zip" | Select-Object Name, Length
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
