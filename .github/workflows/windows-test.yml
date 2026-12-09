@@ -1,0 +1,70 @@
+name: changkong-windows-test
+on:
+  workflow_dispatch:
+    inputs:
+      run_seconds:
+        description: "exe 启动后等待秒数"
+        default: "60"
+        required: false
+      try_key:
+        description: "是否尝试用 Secrets 里的卡密做一次激活（只填 yes/no，卡密本身不要写在这里）"
+        default: "no"
+        required: false
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: 环境信息
+        shell: pwsh
+        run: |
+          whoami /groups | Select-String -Pattern "Administrators" | Select-Object -First 1
+          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsArchitecture
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores
+      - name: 下载 Release 里的包
+        shell: pwsh
+        run: |
+          # 包不进 git：先在 Release v1 里传 场控系统(1).zip，工作流再从本仓库 Release 下载
+          gh release download v1 --pattern "*.zip" --dir "$env:RUNNER_TEMP"
+          Get-ChildItem "$env:RUNNER_TEMP\*.zip" | Select-Object Name, Length
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 解压并列清单
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\*.zip" | Select-Object -First 1
+          Write-Host "zip sha256:"
+          (Get-FileHash $zip.FullName -Algorithm SHA256).Hash
+          Expand-Archive $zip.FullName -DestinationPath "D:\changkong" -Force
+          Get-ChildItem "D:\changkong\场控系统" | Select-Object Name, Length | Format-Table -AutoSize
+          Get-ChildItem "D:\changkong\场控系统\场控系统.exe" | Select-Object Name, Length
+      - name: 启动主程序并截图
+        shell: pwsh
+        run: |
+          $exe = "D:\changkong\场控系统\场控系统.exe"
+          $p = Start-Process $exe -PassThru
+          Write-Host "PID=$($p.Id) started"
+          Start-Sleep -Seconds ${{ inputs.run_seconds }}
+          Get-Process | Where-Object { $_.ProcessName -match "场控|chrome" } | Select-Object Id, ProcessName, CPU, WorkingSet64 | Format-Table -AutoSize
+          # 截图：用 .NET 截主屏
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bmp = New-Object System.Drawing.Bitmap([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width, [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save("$env:RUNNER_TEMP\screen1.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Write-Host "screenshot saved"
+          # 卡密只在 try_key=yes 且 Secrets 里有 CHANGKONG_KEY 时才考虑手动在截图里看激活窗，不自动往 GUI 里乱输
+          if ("${{ inputs.try_key }}" -eq "yes") {
+            if ([string]::IsNullOrEmpty($env:CHANGKONG_KEY)) { Write-Host "CHANGKONG_KEY secret 未设置，跳过激活" } else { Write-Host "CHANGKONG_KEY 已设置（不打印），激活窗需看截图人工确认，下一步再决定是否自动输入" }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        env:
+          CHANGKONG_KEY: ${{ secrets.CHANGKONG_KEY }}
+      - name: 上传截图和日志
+        uses: actions/upload-artifact@v4
+        with:
+          name: changkong-run
+          path: |
+            ${{ runner.temp }}/screen1.png
+          if-no-files-found: warn
