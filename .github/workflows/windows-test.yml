@@ -40,20 +40,27 @@ jobs:
           Write-Host "zip sha256:"
           (Get-FileHash $zip.FullName -Algorithm SHA256).Hash
           Expand-Archive $zip.FullName -DestinationPath "D:\changkong" -Force
-          Write-Host "D:\changkong 顶层内容："
-          Get-ChildItem "D:\changkong" | Select-Object Name, Length | Format-Table -AutoSize
-          $exeFound = Get-ChildItem "D:\changkong" -Recurse -Filter "场控系统.exe" | Select-Object -First 1
-          if ($null -eq $exeFound) { throw "解压后未找到 场控系统.exe" }
-          Write-Host "exe 找到：$($exeFound.FullName)，大小 $($exeFound.Length) 字节"
+          Write-Host "解压后全部文件（递归）："
+          Get-ChildItem "D:\changkong" -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+          # zip 内中文文件名疑似 GBK 编码，Expand-Archive 按 UTF-8 解码后成乱码，无法按中文名"场控系统.exe"匹配；
+          # 改按扩展名找 exe，取最大的一个当主程序（并把全部 exe 列出来备查）
+          $exes = @(Get-ChildItem "D:\changkong" -Recurse -Filter "*.exe" | Sort-Object Length -Descending)
+          if ($exes.Count -eq 0) { throw "解压后未找到任何 exe" }
+          Write-Host "找到的 exe："
+          $exes | Select-Object FullName, Length | Format-Table -AutoSize
+          Write-Host "选用最大的 exe：$($exes[0].FullName)"
       - name: 启动主程序并截图
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem "D:\changkong" -Recurse -Filter "场控系统.exe" | Select-Object -First 1).FullName
-          if ([string]::IsNullOrEmpty($exe)) { throw "未找到 场控系统.exe" }
+          $exes = @(Get-ChildItem "D:\changkong" -Recurse -Filter "*.exe" | Sort-Object Length -Descending)
+          if ($exes.Count -eq 0) { throw "未找到任何 exe" }
+          $exe = $exes[0].FullName
           Write-Host "启动：$exe"
           $p = Start-Process $exe -PassThru
           Write-Host "PID=$($p.Id) started"
           Start-Sleep -Seconds ${{ inputs.run_seconds }}
+          $alive = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+          if ($null -eq $alive) { Write-Host "exe 进程已退出（PID=$($p.Id) 不存在）" } else { $alive | Select-Object Id, ProcessName, CPU, WorkingSet64 | Format-Table -AutoSize }
           Get-Process | Where-Object { $_.ProcessName -match "场控|chrome" } | Select-Object Id, ProcessName, CPU, WorkingSet64 | Format-Table -AutoSize
           # 截图：用 .NET 截主屏
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
