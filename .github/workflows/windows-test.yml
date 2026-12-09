@@ -28,7 +28,7 @@ jobs:
       - name: 下载 Release 里的包
         shell: pwsh
         run: |
-          # 包不进 git：先在 Release v1 里传 场控系统(1).zip，工作流再从本仓库 Release 下载
+          # 包不进 git：Release v1 里的资产是 changkong.zip，工作流再从本仓库 Release 下载
           gh release download v1 --repo wannengwang1688/changkong-test --pattern "*.zip" --dir "$env:RUNNER_TEMP"
           Get-ChildItem "$env:RUNNER_TEMP\*.zip" | Select-Object Name, Length
         env:
@@ -40,12 +40,17 @@ jobs:
           Write-Host "zip sha256:"
           (Get-FileHash $zip.FullName -Algorithm SHA256).Hash
           Expand-Archive $zip.FullName -DestinationPath "D:\changkong" -Force
-          Get-ChildItem "D:\changkong\场控系统" | Select-Object Name, Length | Format-Table -AutoSize
-          Get-ChildItem "D:\changkong\场控系统\场控系统.exe" | Select-Object Name, Length
+          Write-Host "D:\changkong 顶层内容："
+          Get-ChildItem "D:\changkong" | Select-Object Name, Length | Format-Table -AutoSize
+          $exeFound = Get-ChildItem "D:\changkong" -Recurse -Filter "场控系统.exe" | Select-Object -First 1
+          if ($null -eq $exeFound) { throw "解压后未找到 场控系统.exe" }
+          Write-Host "exe 找到：$($exeFound.FullName)，大小 $($exeFound.Length) 字节"
       - name: 启动主程序并截图
         shell: pwsh
         run: |
-          $exe = "D:\changkong\场控系统\场控系统.exe"
+          $exe = (Get-ChildItem "D:\changkong" -Recurse -Filter "场控系统.exe" | Select-Object -First 1).FullName
+          if ([string]::IsNullOrEmpty($exe)) { throw "未找到 场控系统.exe" }
+          Write-Host "启动：$exe"
           $p = Start-Process $exe -PassThru
           Write-Host "PID=$($p.Id) started"
           Start-Sleep -Seconds ${{ inputs.run_seconds }}
