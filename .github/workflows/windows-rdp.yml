@@ -1,0 +1,41 @@
+name: changkong-windows-rdp
+# 备用方案：开一台能远程桌面的 Windows 跑手，人工上去跑场控系统
+# 用法：手动跑这个 workflow，等它打印出 RDP 地址/账号密码后连上去，
+# 自己解压、右键管理员运行场控系统.exe、输卡密。跑完关掉 workflow 即销毁。
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: 下载 Release 里的包
+        shell: pwsh
+        run: |
+          gh release download v1 --pattern "*.zip" --dir "$env:RUNNER_TEMP"
+          Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP\*.zip" | Select-Object -First 1).FullName -DestinationPath "D:\changkong" -Force
+          Get-ChildItem "D:\changkong\场控系统\场控系统.exe"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 开 RDP（ngrok 隧道，需先在 Secrets 里设 NGROK_AUTH_TOKEN）
+        shell: pwsh
+        run: |
+          # 账号：runneradmin，密码在下面由 workflow 随机生成并打印在日志里
+          # 注意：RDP 地址和密码只在本次运行有效，日志里能看到，跑完即失效
+          Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+          Expand-Archive ngrok.zip -DestinationPath "$env:RUNNER_TEMP\ngrok" -Force
+          & "$env:RUNNER_TEMP\ngrok\ngrok.exe" authtoken $env:NGROK_AUTH_TOKEN
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          $pass = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 12 | ForEach-Object { [char]$_ })
+          $secure = ConvertTo-SecureString $pass -AsPlainText -Force
+          Set-LocalUser -Name "runneradmin" -Password $secure
+          Write-Host "RDP_PASSWORD=$pass"
+          Start-Process "$env:RUNNER_TEMP\ngrok\ngrok.exe" -ArgumentList "tcp 3389" -NoNewWindow
+          Start-Sleep -Seconds 10
+          Invoke-RestMethod http://localhost:4040/api/tunnels | ConvertTo-Json
+          Write-Host "上面就是 RDP 地址，连上去后去 D:\changkong\场控系统 右键管理员运行"
+          Start-Sleep -Seconds 33000
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
