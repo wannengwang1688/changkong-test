@@ -1,4 +1,3 @@
----
 name: changkong-windows-test
 on:
   workflow_dispatch:
@@ -11,7 +10,6 @@ on:
         description: "是否尝试用 Secrets 里的卡密做一次激活（只填 yes/no，卡密本身不要写在这里）"
         default: "no"
         required: false
-
 jobs:
   test:
     runs-on: windows-latest
@@ -28,7 +26,6 @@ jobs:
       - name: 下载 Release 里的包
         shell: pwsh
         run: |
-          # 包不进 git：Release v1 里的资产是 changkong.zip，工作流再从本仓库 Release 下载
           gh release download v1 --repo wannengwang1688/changkong-test --pattern "*.zip" --dir "$env:RUNNER_TEMP"
           Get-ChildItem "$env:RUNNER_TEMP\*.zip" | Select-Object Name, Length
         env:
@@ -42,8 +39,6 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath "D:\changkong" -Force
           Write-Host "解压后全部文件（递归）："
           Get-ChildItem "D:\changkong" -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
-          # zip 内中文文件名疑似 GBK 编码，Expand-Archive 按 UTF-8 解码后成乱码，无法按中文名"场控系统.exe"匹配；
-          # 改按扩展名找 exe，取最大的一个当主程序（并把全部 exe 列出来备查）
           $exes = @(Get-ChildItem "D:\changkong" -Recurse -Filter "*.exe" | Sort-Object Length -Descending)
           if ($exes.Count -eq 0) { throw "解压后未找到任何 exe" }
           Write-Host "找到的 exe："
@@ -58,18 +53,32 @@ jobs:
           Write-Host "启动：$exe"
           $p = Start-Process $exe -PassThru
           Write-Host "PID=$($p.Id) started"
-          Start-Sleep -Seconds ${{ inputs.run_seconds }}
+          Start-Sleep -Seconds 15
+          try {
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $root = [System.Windows.Automation.AutomationElement]::RootElement
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+            $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+            foreach ($w in $wins) {
+              Write-Host "窗口: $($w.Current.Name) | 进程: $($w.Current.ProcessId)"
+              $all = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+              foreach ($el in $all) {
+                try { $n = $el.Current.Name; if ($n) { Write-Host "  [$($el.Current.ControlType.ProgrammaticName)] $n" } } catch {}
+              }
+            }
+          } catch { Write-Host "读窗口文字失败: $_" }
+          $remain = ${{ inputs.run_seconds }} - 15
+          if ($remain -gt 0) { Start-Sleep -Seconds $remain }
           $alive = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
           if ($null -eq $alive) { Write-Host "exe 进程已退出（PID=$($p.Id) 不存在）" } else { $alive | Select-Object Id, ProcessName, CPU, WorkingSet64 | Format-Table -AutoSize }
           Get-Process | Where-Object { $_.ProcessName -match "场控|chrome" } | Select-Object Id, ProcessName, CPU, WorkingSet64 | Format-Table -AutoSize
-          # 截图：用 .NET 截主屏
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $bmp = New-Object System.Drawing.Bitmap([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width, [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
           $bmp.Save("$env:RUNNER_TEMP\screen1.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Write-Host "screenshot saved"
-          # 卡密只在 try_key=yes 且 Secrets 里有 CHANGKONG_KEY 时才考虑手动在截图里看激活窗，不自动往 GUI 里乱输
           if ("${{ inputs.try_key }}" -eq "yes") {
             if ([string]::IsNullOrEmpty($env:CHANGKONG_KEY)) { Write-Host "CHANGKONG_KEY secret 未设置，跳过激活" } else { Write-Host "CHANGKONG_KEY 已设置（不打印），激活窗需看截图人工确认，下一步再决定是否自动输入" }
           }
